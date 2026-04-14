@@ -1,0 +1,293 @@
+# STEP-BY-STEP GUIDE
+# Hallucination-Resistant RAG — Kaggle Setup & Run Guide
+# =========================================================
+
+# ──────────────────────────────────────────────────────────
+# PHASE 1: KAGGLE SETUP
+# ──────────────────────────────────────────────────────────
+
+STEP 1 — Create a Kaggle account (if you don't have one)
+  → https://www.kaggle.com/account/login
+
+STEP 2 — Create a new Notebook
+  → Go to kaggle.com → Code → New Notebook
+  → Title it: "Hallucination-Resistant RAG"
+
+STEP 3 — Enable GPU
+  → Right side panel → Settings → Accelerator → GPU P100
+  → This gives you ~16 GB VRAM — enough for Mistral-7B 4-bit
+
+STEP 4 — Add the Dataset
+  → Right side panel → Data → Add Data
+  → Search: "all the news snapcrack"
+  → Add: "All the News" by snapcrack
+  → It will appear at /kaggle/input/all-the-news/
+
+STEP 5 — Upload Project Files
+  → In the Kaggle notebook left panel, click the folder icon
+  → Create folder: /kaggle/working/hallucination-resistant-rag/
+  → Upload all files maintaining this structure:
+
+    hallucination-resistant-rag/
+    ├── src/
+    │   ├── chunker.py
+    │   ├── embedder.py
+    │   ├── credibility.py
+    │   ├── retriever.py
+    │   ├── generator.py
+    │   └── evaluator.py
+    ├── notebooks/
+    │   ├── 01_data_exploration.ipynb
+    │   ├── 02_indexing_pipeline.ipynb
+    │   ├── 03_credibility_scorer.ipynb
+    │   ├── 04_rag_pipeline.ipynb
+    │   └── 05_evaluation.ipynb
+    ├── data/
+    │   ├── raw/        (empty — will be filled by notebook 01)
+    │   └── processed/  (empty — will be filled by notebook 02)
+    ├── results/        (empty — will be filled by notebooks 03–05)
+    ├── requirements.txt
+    └── README.md
+
+  → Easiest way: Zip the entire folder, upload via "Add Data → Upload",
+    then unzip in a setup cell:
+
+    import zipfile
+    with zipfile.ZipFile('/kaggle/input/your-zip/project.zip', 'r') as z:
+        z.extractall('/kaggle/working/')
+
+
+# ──────────────────────────────────────────────────────────
+# PHASE 2: RUN NOTEBOOKS IN ORDER
+# ──────────────────────────────────────────────────────────
+
+Each notebook is self-contained. Open each one in Kaggle and click
+"Run All" (Shift+Enter through all cells).
+
+─────────────────────────────────────────────────────────────
+NOTEBOOK 01 — Data Exploration
+Expected runtime: ~3 minutes
+─────────────────────────────────────────────────────────────
+
+What it does:
+  - Loads articles1.csv from the All-the-News dataset
+  - Cleans and standardises column names
+  - Plots source distribution, article lengths, date coverage
+  - Saves: data/raw/articles_clean.csv
+
+What to check:
+  ✓ Shape should be ~5000 rows (we cap at 5k for speed)
+  ✓ Columns: id, title, content, source, published
+  ✓ Three plots should appear in the output
+
+Common issue: DATASET_PATH not found
+  Fix: Make sure you added "All the News" in Step 4.
+       Check the exact path with:
+       import os; os.listdir('/kaggle/input/all-the-news/')
+       Update DATASET_PATH to match the actual CSV filename.
+
+─────────────────────────────────────────────────────────────
+NOTEBOOK 02 — Indexing Pipeline
+Expected runtime: ~15–25 minutes (GPU), ~60 min (CPU)
+─────────────────────────────────────────────────────────────
+
+What it does:
+  - Loads articles_clean.csv
+  - Chunks every article into 300-word overlapping passages
+  - Encodes all chunks with sentence-transformers/all-MiniLM-L6-v2
+  - Builds a FAISS FlatIP index
+  - Saves: data/processed/faiss.index + data/processed/metadata.json
+
+What to check:
+  ✓ Total chunks: should be ~25,000–80,000 depending on article lengths
+  ✓ FAISS index size: ~50–200 MB
+  ✓ Sanity check queries should return relevant chunks
+
+Common issue: CUDA out of memory during embedding
+  Fix: Reduce batch_size from 128 to 32:
+       embedder.build(chunks, batch_size=32)
+
+Common issue: sentence-transformers download hangs
+  Fix: Kaggle has internet enabled by default. If slow, try:
+       model_name = 'sentence-transformers/all-MiniLM-L6-v2'
+       The model is ~90MB and downloads once then caches.
+
+─────────────────────────────────────────────────────────────
+NOTEBOOK 03 — Credibility Scorer
+Expected runtime: ~5–10 minutes
+─────────────────────────────────────────────────────────────
+
+What it does:
+  - Tests each scoring axis in isolation
+  - Shows recency decay curve
+  - Shows domain authority bar chart
+  - Scores 200 real chunks and plots distributions
+  - Runs weight sensitivity analysis
+
+What to check:
+  ✓ Recency curve should show exponential decay
+  ✓ Reuters, BBC, Bloomberg should score > 0.85
+  ✓ Unknown/CryptoBlog should score < 0.5
+  ✓ 4 plots saved to results/
+
+No common issues — this notebook has no heavy downloads.
+
+─────────────────────────────────────────────────────────────
+NOTEBOOK 04 — RAG Pipeline
+Expected runtime: ~20–40 minutes (with real LLM)
+─────────────────────────────────────────────────────────────
+
+What it does:
+  - Loads the FAISS index
+  - Initialises both retrievers (ours + baseline)
+  - Loads Mistral-7B-Instruct in 4-bit quantisation
+  - Runs 25 test questions through both pipelines
+  - Saves: results/baseline_outputs.json + results/ours_outputs.json
+
+IMPORTANT DECISION POINT:
+  Line: USE_REAL_LLM = True
+
+  → Set True  if GPU is enabled and you have ~14 GB VRAM free
+  → Set False to use MockGenerator (tests pipeline logic, no LLM)
+
+  Start with False to validate everything works end-to-end first,
+  then re-run with True for real results.
+
+What to check:
+  ✓ Model loads without OOM error
+  ✓ Single query demo shows different answers for baseline vs ours
+  ✓ Low confidence flag appears for some queries (expected ~20–30%)
+  ✓ Both JSON files saved to results/
+
+Common issue: OutOfMemoryError loading Mistral-7B
+  Fix option 1: Switch to phi3-mini (lighter):
+                MODEL_KEY = 'phi3-mini'
+  Fix option 2: Restart runtime, re-run only notebook 04
+                (avoid keeping notebook 02/03 state in memory)
+  Fix option 3: Reduce top_k_faiss from 20 to 10
+
+Common issue: HuggingFace gated model (Llama-3)
+  Fix: Mistral is open, no auth needed.
+       If you want Llama-3, go to:
+       https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct
+       Accept the license, then add your HF token:
+       from huggingface_hub import login; login('hf_YOUR_TOKEN')
+
+Common issue: trust_remote_code warning
+  Fix: This is expected for some models. It's safe to proceed.
+
+─────────────────────────────────────────────────────────────
+NOTEBOOK 05 — Evaluation
+Expected runtime: ~10–20 minutes
+─────────────────────────────────────────────────────────────
+
+What it does:
+  - Loads both pipeline output JSON files
+  - Runs RAGAs (faithfulness + answer relevancy) on both
+  - Generates comparison bar chart
+  - Generates calibration scatter plot
+  - Saves final summary.json
+
+What to check:
+  ✓ RAGAs scores computed without errors
+  ✓ metric_comparison.png shows side-by-side bars
+  ✓ calibration_plot.png shows credibility vs faithfulness
+  ✓ summary.json contains all metrics
+  ✓ results/ folder has ~10+ files total
+
+Common issue: RAGAs import error
+  Fix: pip install ragas==0.1.21 datasets==2.21.0
+       If still failing: RAGAs is undergoing rapid updates.
+       Check https://docs.ragas.io for the latest import syntax.
+
+Common issue: RAGAs requires OpenAI API key
+  Fix: Recent RAGAs versions use LLM for some metrics.
+       Either provide an OpenAI key:
+         import os; os.environ['OPENAI_API_KEY'] = 'sk-...'
+       Or use the mock faithfulness path in evaluator.py
+       which computes a simplified lexical faithfulness score.
+
+
+# ──────────────────────────────────────────────────────────
+# PHASE 3: WHAT YOUR RESULTS FOLDER SHOULD LOOK LIKE
+# ──────────────────────────────────────────────────────────
+
+After all 5 notebooks run successfully:
+
+results/
+├── source_distribution.png      ← from notebook 01
+├── length_distribution.png      ← from notebook 01
+├── date_coverage.png            ← from notebook 01
+├── chunk_lengths.png            ← from notebook 02
+├── recency_curve.png            ← from notebook 03
+├── domain_authority.png         ← from notebook 03
+├── credibility_distributions.png ← from notebook 03
+├── credibility_by_source.png    ← from notebook 03
+├── weight_sensitivity.png       ← from notebook 03
+├── credibility_per_query.png    ← from notebook 05
+├── metric_comparison.png        ← from notebook 05
+├── calibration_plot.png         ← from notebook 05
+├── ragas_baseline.csv           ← from notebook 05
+├── ragas_ours.csv               ← from notebook 05
+├── metric_comparison.csv        ← from notebook 05
+├── baseline_outputs.json        ← from notebook 04
+├── ours_outputs.json            ← from notebook 04
+└── summary.json                 ← from notebook 05
+
+
+# ──────────────────────────────────────────────────────────
+# PHASE 4: FILL IN YOUR README
+# ──────────────────────────────────────────────────────────
+
+After notebook 05 completes, open summary.json and copy the
+metric values into the Results table in README.md:
+
+  | Metric                | Baseline RAG | Credibility RAG |
+  |----------------------|-------------|----------------|
+  | Faithfulness (RAGAs) | 0.XXX       | 0.XXX          |
+  | Answer Relevancy     | 0.XXX       | 0.XXX          |
+
+This makes your README a mini-paper with real numbers.
+
+
+# ──────────────────────────────────────────────────────────
+# QUICK REFERENCE: KEY PARAMETERS TO TUNE
+# ──────────────────────────────────────────────────────────
+
+In src/credibility.py:
+  RECENCY_HALF_LIFE_DAYS = 180   # increase → older articles penalised less
+  W_RECENCY   = 0.30             # weight of recency in final score
+  W_DOMAIN    = 0.40             # weight of domain authority
+  W_AGREEMENT = 0.30             # weight of cross-source agreement
+
+In src/retriever.py (or notebook 04):
+  top_k_faiss            = 20    # reduce to 10 if memory is tight
+  top_k_final            = 5     # chunks passed to LLM
+  credibility_threshold  = 0.30  # raise to 0.40 for stricter filtering
+  relevance_alpha        = 0.60  # 1.0=pure relevance, 0.0=pure credibility
+
+In notebooks/04_rag_pipeline.ipynb:
+  USE_REAL_LLM = True            # False = use MockGenerator (fast, no GPU)
+  MODEL_KEY    = 'mistral-7b'    # 'phi3-mini' for lower VRAM
+
+
+# ──────────────────────────────────────────────────────────
+# PORTFOLIO PRESENTATION TIPS
+# ──────────────────────────────────────────────────────────
+
+When showing this project:
+
+1. Open notebook 03 — the credibility distribution plots are the most
+   visually striking and explain the core idea in 30 seconds.
+
+2. In notebook 04, run the single query demo cell live — show how
+   a low-credibility source triggers the ⚠️ flag.
+
+3. In notebook 05, the calibration_plot.png is your strongest result —
+   it shows the flag actually correlates with answer quality.
+
+4. Point to the domain tier table in credibility.py — it's a concrete,
+   explainable design decision that interviewers can engage with.
+
+5. The README is formatted like a paper abstract + method section.
+   Walk someone through it top to bottom in 5 minutes.
