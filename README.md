@@ -57,8 +57,8 @@ Chunks below the credibility threshold are filtered out. If nothing passes, the 
 **All the News** — 200,000+ news articles from 15 major US outlets (2013–2018).
 
 - Kaggle: `snapcrack/all-the-news`
-- Articles: Reuters, Bloomberg, NYT, Breitbart, CNN, Business Insider, NPR, Vox, Atlantic, and more
-- Natural variation in source quality — ideal for credibility analysis
+- Articles: Reuters, Bloomberg, NYT, Breitbart, CNN, Business Insider, NPR, Vox, Atlantic, and more.
+- Natural variation in source quality which is ideal for credibility analysis.
 
 ---
 
@@ -80,7 +80,7 @@ Chunks below the credibility threshold are filtered out. If nothing passes, the 
 ```
 hallucination-resistant-rag/
 ├── data/
-│   ├── raw/            # Original dataset CSV
+│   ├── raw/            # Original CSV dataset
 │   └── processed/      # FAISS index + metadata JSON
 ├── notebooks/
 │   ├── 01_data_exploration.ipynb
